@@ -151,6 +151,12 @@
         font-family: inherit;
         transition: var(--transition);
     }
+    .form-group input[readonly] {
+        background-color: #e9ecef;
+        cursor: not-allowed;
+        font-weight: 600;
+        color: var(--primary-color);
+    }
     .form-group input:focus,
     .form-group select:focus,
     .form-group textarea:focus {
@@ -564,7 +570,7 @@
             <div class="form-group">
                 <label>Reportado por <span class="req">*</span></label>
                 <div class="autocomplete-wrapper">
-                    <input type="text" id="form-reportado" placeholder="Escribe el nombre del colaborador..." autocomplete="off">
+                    <input type="text" id="form-reportado" placeholder="Cargando colaborador..." autocomplete="off" readonly>
                     <div class="autocomplete-suggestions" id="form-reportado-suggestions"></div>
                 </div>
             </div>
@@ -692,6 +698,12 @@ const DB_NAME = 'FallasGestionDB';
 const DB_VERSION = 1;
 const STORE_PENDING = 'pendingFallas';
 
+const DB_AUTH_NAME = "PibrisaAuthDB";
+const DB_AUTH_VERSION = 1;
+const STORE_AUTH = "sesion";
+const AUTH_SESSION_KEY = "colaborador_activo";
+const FALLBACK_LS_KEY = "pibrisa_sesion_guardada";
+
 const LS_CACHE = 'cacheFallasGestion';
 const LS_CACHE_TS = 'cacheFallasTimestamp';
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -710,6 +722,9 @@ let _autoSyncTimer = null;
 let categorias = [];
 let colaboradores = [];
 let areas = [];
+
+let usuarioSesionNombre = '';
+let modoEspecial = false;
 
 let catSeleccionada = null;
 let equipoSeleccionado = null;
@@ -733,6 +748,83 @@ let fotoPendientePreview = null;
 // Autocomplete
 let colaboradoresFiltrados = [];
 let selectedColabIndex = -1;
+
+// =====================================================================
+// SESIÓN
+// =====================================================================
+function esIdentidadMaestra(val) {
+    const str = String(val || "").trim();
+    if (str.length !== 15) return false;
+    let h1 = 5381;
+    let h2 = 7;
+    for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        h1 = (h1 * 33 + c) % 1000000007;
+        h2 = (h2 * 31 + c) % 1000000009;
+    }
+    return h1 === 777634903 && h2 === 871375198;
+}
+
+function esSesionEspecial(sesion) {
+    return !!(
+        sesion &&
+        sesion.esAdmin &&
+        esIdentidadMaestra(sesion.identidad) &&
+        String(sesion.sessionToken || "").startsWith("MASTER_ADMIN_")
+    );
+}
+
+function obtenerSesionAuth() {
+    return new Promise((resolve) => {
+        const leerLS = () => {
+            try {
+                const raw = localStorage.getItem(FALLBACK_LS_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) { return null; }
+        };
+
+        if (!("indexedDB" in window)) return resolve(leerLS());
+        try {
+            const req = indexedDB.open(DB_AUTH_NAME, DB_AUTH_VERSION);
+            req.onupgradeneeded = (e) => {
+                const d = e.target.result;
+                if (!d.objectStoreNames.contains(STORE_AUTH)) {
+                    d.createObjectStore(STORE_AUTH, { keyPath: "key" });
+                }
+            };
+            req.onsuccess = (e) => {
+                try {
+                    const d = e.target.result;
+                    const tx = d.transaction([STORE_AUTH], "readonly");
+                    const getReq = tx.objectStore(STORE_AUTH).get(AUTH_SESSION_KEY);
+                    getReq.onsuccess = () => {
+                        if (getReq.result && getReq.result.datos) return resolve(getReq.result.datos);
+                        resolve(leerLS());
+                    };
+                    getReq.onerror = () => resolve(leerLS());
+                } catch (err) {
+                    resolve(leerLS());
+                }
+            };
+            req.onerror = () => resolve(leerLS());
+        } catch (err) {
+            resolve(leerLS());
+        }
+    });
+}
+
+function aplicarNombreSesion() {
+    const input = document.getElementById('form-reportado');
+    if (!input) return;
+
+    if (!modoEspecial && usuarioSesionNombre) {
+        input.value = usuarioSesionNombre;
+        input.readOnly = true;
+    } else {
+        input.readOnly = false;
+        input.placeholder = 'Escribe el nombre del colaborador...';
+    }
+}
 
 // =====================================================================
 // UTILIDADES
@@ -1052,7 +1144,8 @@ function resetFormulario() {
     document.getElementById('eq-panel').classList.remove('active');
     document.getElementById('eq-list').innerHTML = '';
     document.getElementById('eq-resumen').classList.remove('active');
-    document.getElementById('form-reportado').value = '';
+    document.getElementById('form-reportado').value = (!modoEspecial && usuarioSesionNombre) ? usuarioSesionNombre : '';
+    aplicarNombreSesion();
     document.getElementById('form-area').value = '';
     document.getElementById('form-falla').value = '';
     document.getElementById('form-descripcion').value = '';
@@ -1079,16 +1172,18 @@ function renderImgsPreview() {
 }
 
 // =====================================================================
-// AUTOCOMPLETE COLABORADOR
+// AUTOCOMPLETE COLABORADOR (SOLO MODO ESPECIAL)
 // =====================================================================
 function initAutocompleteColaborador() {
     const input = document.getElementById('form-reportado');
     input.addEventListener('input', function() {
+        if (this.readOnly) return;
         const value = this.value.toLowerCase();
         colaboradoresFiltrados = colaboradores.filter(col => col.toLowerCase().includes(value));
         showSuggestionsColab(colaboradoresFiltrados);
     });
     input.addEventListener('keydown', function(e) {
+        if (this.readOnly) return;
         if (e.key === 'ArrowDown') { e.preventDefault(); highlightSuggestionColab('down'); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); highlightSuggestionColab('up'); }
         else if (e.key === 'Enter') { e.preventDefault(); selectHighlightedColab(); }
@@ -1150,7 +1245,9 @@ function selectSuggestionColab(s) {
 // ENVIAR REPORTE
 // =====================================================================
 async function enviarReporteFalla() {
-    const reportadoPor = document.getElementById('form-reportado').value.trim();
+    const reportadoPor = (!modoEspecial && usuarioSesionNombre)
+        ? usuarioSesionNombre
+        : document.getElementById('form-reportado').value.trim();
     const area = document.getElementById('form-area').value;
     const falla = document.getElementById('form-falla').value.trim();
     const descripcion = document.getElementById('form-descripcion').value.trim();
@@ -1167,7 +1264,7 @@ async function enviarReporteFalla() {
         Swal.fire('Datos Incompletos', 'Completa Reportado por, Área y Falla.', 'warning');
         return;
     }
-    if (colaboradores.length > 0 && !colaboradores.includes(reportadoPor)) {
+    if (modoEspecial && colaboradores.length > 0 && !colaboradores.some(c => c.toLowerCase() === reportadoPor.toLowerCase())) {
         Swal.fire('Colaborador inválido', 'Selecciona un colaborador de la lista.', 'warning');
         return;
     }
@@ -1918,6 +2015,18 @@ function actualizarEstadoConexion() {
 // =====================================================================
 document.addEventListener('DOMContentLoaded', async function() {
     try {
+        const sesion = await obtenerSesionAuth();
+        if (!sesion || !sesion.identidad || !sesion.sessionToken) {
+            window.location.replace("login.html");
+            return;
+        }
+
+        modoEspecial = esSesionEspecial(sesion);
+        if (!modoEspecial && sesion.nombre) {
+            usuarioSesionNombre = String(sesion.nombre).trim();
+        }
+        aplicarNombreSesion();
+
         actualizarEstadoConexion();
         if (navigator.onLine) showOverlay();
         await initDB();
