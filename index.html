@@ -143,6 +143,43 @@
             100% { box-shadow: 0 0 0 0 rgba(255, 107, 107, 0); }
         }
 
+        .gift-header-button {
+            position: absolute;
+            right: 15px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: transparent;
+            border: none;
+            border-radius: 0;
+            padding: 4px;
+            color: white;
+            cursor: pointer;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.65em;
+            line-height: 1;
+            transition: var(--transition);
+            z-index: 10;
+            filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+            animation: giftPulse 1.6s ease-in-out infinite;
+        }
+
+        .gift-header-button:hover {
+            transform: translateY(-50%) scale(1.16);
+        }
+
+        @keyframes giftPulse {
+            0%, 100% {
+                transform: translateY(-50%) scale(1);
+                filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+            }
+            50% {
+                transform: translateY(-50%) scale(1.14) rotate(-6deg);
+                filter: drop-shadow(0 0 10px rgba(255, 215, 0, 0.85));
+            }
+        }
+
         .app-container {
             max-width: 1200px;
             margin: 0 auto;
@@ -531,7 +568,7 @@
 
         .update-modal-content {
             background: white;
-            width: 85%;
+            width: 88%;
             max-width: 450px;
             border-radius: var(--border-radius);
             box-shadow: var(--shadow-lg);
@@ -645,6 +682,7 @@
             display: flex;
             gap: 12px;
             justify-content: center;
+            margin-top: 15px;
         }
 
         .btn-update {
@@ -675,6 +713,66 @@
             cursor: not-allowed;
             transform: none;
             box-shadow: none;
+        }
+
+        .sync-collab-box {
+            margin-top: 22px;
+            padding-top: 18px;
+            border-top: 1px solid var(--gray-200);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .sync-collab-hint {
+            font-size: 0.8em;
+            color: var(--gray-600);
+        }
+
+        .btn-sync-collab {
+            padding: 10px 20px;
+            border: 1.5px solid var(--primary);
+            background: #eef5ff;
+            color: var(--primary-dark);
+            border-radius: 30px;
+            font-family: 'Poppins', sans-serif;
+            font-size: 0.9em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: var(--transition);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        .btn-sync-collab:hover:not(:disabled) {
+            background: var(--primary);
+            color: white;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(44, 115, 210, 0.25);
+        }
+
+        .btn-sync-collab:disabled {
+            opacity: 0.65;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .sync-collab-status {
+            font-size: 0.82em;
+            font-weight: 500;
+            min-height: 18px;
+            color: var(--gray-600);
+        }
+
+        .sync-collab-status.success {
+            color: var(--success);
+        }
+
+        .sync-collab-status.error {
+            color: var(--secondary);
         }
 
         .loading-spinner {
@@ -902,6 +1000,11 @@
                 font-size: 1em;
                 left: 10px;
             }
+
+            .gift-header-button {
+                font-size: 1.4em;
+                right: 12px;
+            }
         }
 
         @media screen and (max-width: 480px) {
@@ -942,6 +1045,9 @@
                 <i class="fas fa-sync-alt"></i>
             </button>
             Menú Principal
+            <button class="gift-header-button" id="gift-header-button" onclick="window.location.href='Pag - Gestión y Bienestar.html?cumple=1';" title="¡Hay cumpleañeros hoy!">
+                🎁
+            </button>
         </div>
         
         <div class="app-container">
@@ -1073,6 +1179,14 @@
                         <i class="fas fa-download"></i> Actualizar
                     </button>
                 </div>
+
+                <div class="sync-collab-box">
+                    <span class="sync-collab-hint">¿Se agregó un colaborador nuevo hoy?</span>
+                    <button class="btn-sync-collab" id="btn-sync-collab" onclick="actualizarListaColaboradores()">
+                        <i class="fas fa-users"></i> Actualizar lista de colaboradores
+                    </button>
+                    <div class="sync-collab-status" id="sync-collab-status"></div>
+                </div>
             </div>
         </div>
 
@@ -1092,8 +1206,8 @@
         const SESSION_KEY = "colaborador_activo";
         const FALLBACK_LS_KEY = "pibrisa_sesion_guardada";
         const AUTH_ERROR_KEY = "pibrisa_auth_error";
-        const INTERVALO_VALIDACION_MS = 10 * 60 * 1000; // 10 minutos (solo si está visible)
-        const COOLDOWN_VISIBILIDAD_MS = 15 * 1000;     // 15 seg entre validaciones al volver a la app
+        const INTERVALO_VALIDACION_MS = 10 * 60 * 1000;
+        const COOLDOWN_VISIBILIDAD_MS = 15 * 1000;
         let dbAuth = null;
 
         const sesionActual = {
@@ -1242,11 +1356,11 @@
                 String(sesion.sessionToken).startsWith("MASTER_ADMIN_")
             );
 
-            // Mostrar menú al instante y validar en segundo plano (salvo en modo administrador)
             document.getElementById("appMain").classList.remove("d-none-auth");
             if (!sesionActual.esAdmin) {
                 validarSesionSilenciosa(true);
             }
+            verificarCumpleañosIndexSilencioso();
         });
 
         document.addEventListener("visibilitychange", () => {
@@ -1280,6 +1394,120 @@
         const semanaActual = getWeekNumberInHonduras();
         const weekDisplay = document.getElementById('week-display');
         if (weekDisplay) weekDisplay.textContent = "#" + semanaActual;
+
+        // ============================================
+        // 🎁 DETECCIÓN DE CUMPLEAÑOS Y CACHÉ DE COLABORADORES
+        // ============================================
+        const BIRTHDAY_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzzc0oprrMXsDIAOIkdHZaVj3gwI2u0uliSLtIKWRueTfHn8jJWAbYXkWOz0uPNwDDK/exec";
+        const ACTIVOS_CACHE_KEY = "pibrisa_activos_cache";
+        const ACTIVOS_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
+
+        function parseFechaNacimientoHonduras(fechaStr) {
+            if (!fechaStr) return null;
+            const limpia = String(fechaStr).trim();
+            let m = moment.tz(limpia, 'YYYY-MM-DD', true, 'America/Tegucigalpa');
+            if (!m.isValid()) {
+                m = moment.tz(limpia, 'America/Tegucigalpa');
+            }
+            return m.isValid() ? m : null;
+        }
+
+        function mostrarIconoRegaloSiHayCumple(activos) {
+            if (!Array.isArray(activos)) return;
+            const hoy = getCurrentDateInHonduras();
+            const diaHoy = hoy.date();
+            const mesHoy = hoy.month();
+
+            const hayCumple = activos.some(persona => {
+                const fn = parseFechaNacimientoHonduras(persona.fechaNacimiento);
+                return fn && fn.date() === diaHoy && fn.month() === mesHoy;
+            });
+
+            const giftBtn = document.getElementById('gift-header-button');
+            if (giftBtn) {
+                giftBtn.style.display = hayCumple ? 'flex' : 'none';
+            }
+        }
+
+        async function verificarCumpleañosIndexSilencioso() {
+            const hoyStr = getCurrentDateInHonduras().format('YYYY-MM-DD');
+            try {
+                const rawCache = localStorage.getItem(ACTIVOS_CACHE_KEY);
+                if (rawCache) {
+                    const cache = JSON.parse(rawCache);
+                    if (cache && Array.isArray(cache.activos) && cache.fecha === hoyStr && (Date.now() - cache.timestamp) < ACTIVOS_CACHE_TTL_MS) {
+                        mostrarIconoRegaloSiHayCumple(cache.activos);
+                        return;
+                    }
+                }
+            } catch (e) {}
+
+            try {
+                const resp = await fetch(BIRTHDAY_SCRIPT_URL + "?t=" + Date.now());
+                if (!resp.ok) return;
+                const data = await resp.json();
+                if (data && Array.isArray(data.activos)) {
+                    try {
+                        localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify({
+                            fecha: hoyStr,
+                            timestamp: Date.now(),
+                            activos: data.activos
+                        }));
+                    } catch (e) {}
+                    mostrarIconoRegaloSiHayCumple(data.activos);
+                }
+            } catch (e) {}
+        }
+
+        async function actualizarListaColaboradores() {
+            const btn = document.getElementById('btn-sync-collab');
+            const statusEl = document.getElementById('sync-collab-status');
+            if (!btn || !statusEl) return;
+
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-sync-alt fa-spin"></i> Actualizando lista...';
+            statusEl.className = 'sync-collab-status';
+            statusEl.textContent = 'Consultando lista actualizada en el servidor...';
+
+            const hoyStr = getCurrentDateInHonduras().format('YYYY-MM-DD');
+
+            try {
+                const resp = await fetch(BIRTHDAY_SCRIPT_URL + "?t=" + Date.now(), { cache: 'no-store' });
+                if (!resp.ok) throw new Error('Error HTTP ' + resp.status);
+
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+
+                const activos = Array.isArray(data.activos) ? data.activos : [];
+
+                localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify({
+                    fecha: hoyStr,
+                    timestamp: Date.now(),
+                    activos: activos
+                }));
+
+                // Limpiar caché individual anterior para que tome los datos recién consultados
+                try {
+                    Object.keys(localStorage).forEach((k) => {
+                        if (k.startsWith('pibrisa_mi_perfil_')) {
+                            localStorage.removeItem(k);
+                        }
+                    });
+                } catch (e) {}
+
+                mostrarIconoRegaloSiHayCumple(activos);
+
+                statusEl.className = 'sync-collab-status success';
+                statusEl.innerHTML = `<i class="fas fa-check-circle"></i> Lista actualizada.`;
+            } catch (err) {
+                console.error('Error al actualizar lista de colaboradores:', err);
+                statusEl.className = 'sync-collab-status error';
+                statusEl.innerHTML = '<i class="fas fa-exclamation-circle"></i> No se pudo actualizar. Verifica tu conexión.';
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-users"></i> Actualizar lista de colaboradores';
+            }
+        }
 
         // ============================================
         // ⚙️ CONFIGURACIÓN DE NOTIFICACIONES
@@ -1370,6 +1598,7 @@
             const availableVersionEl = document.getElementById('available-version');
             const statusEl = document.getElementById('update-status');
             const btnConfirm = document.getElementById('btn-confirm-update');
+            const syncStatusEl = document.getElementById('sync-collab-status');
 
             modal.classList.add('active');
             updateIcon.className = 'update-icon';
@@ -1380,6 +1609,10 @@
             availableVersionEl.textContent = 'Verificando...';
             availableVersionEl.classList.remove('new-version');
             statusEl.textContent = 'Buscando nueva versión...';
+            if (syncStatusEl) {
+                syncStatusEl.className = 'sync-collab-status';
+                syncStatusEl.textContent = '';
+            }
             btnConfirm.disabled = true;
             nuevaVersionDisponible = false;
 
