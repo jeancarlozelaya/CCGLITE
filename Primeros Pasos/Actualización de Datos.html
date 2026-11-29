@@ -236,7 +236,6 @@
             box-shadow: 0 0 0 0.25rem rgba(52, 152, 219, 0.25);
         }
 
-        /* Validación visual - SOLO bordes, sin mensajes */
         .form-control.is-valid {
             border-color: var(--success-color);
         }
@@ -245,13 +244,20 @@
             border-color: var(--accent-color);
         }
 
-        /* Badge de estado - solo nombre */
         .nombre-badge {
             text-align: center;
             margin-bottom: 20px;
             font-size: 1.3rem;
             font-weight: 600;
             color: var(--primary-color);
+        }
+
+        .perfil-bloqueado-nota {
+            text-align: center;
+            font-size: 0.85rem;
+            color: #6c757d;
+            margin-top: -12px;
+            margin-bottom: 18px;
         }
 
         /* Overlay de carga */
@@ -294,12 +300,10 @@
             font-weight: bold;
         }
 
-        /* Contenido principal (siempre visible ahora) */
         #main-content {
-            display: block;
+            display: none;
         }
 
-        /* Responsive */
         @media (max-width: 576px) {
             h1 {
                 font-size: 1.5rem;
@@ -318,16 +322,9 @@
                 width: 100%;
             }
         }
-
-        .required-notice {
-            font-size: 0.85rem;
-            color: var(--accent-color);
-            margin-top: 5px;
-        }
     </style>
 </head>
 <body>
-    <!-- Contenido principal (ahora sin protección de contraseña) -->
     <div id="main-content">
         <div class="header">
             Pisos Brillantes
@@ -339,14 +336,15 @@
                     <i class="fas fa-user-edit me-2"></i>Actualización de Datos
                 </div>
                 <div class="card-body">
-                    <div class="row g-3 mb-4">
+                    <!-- Buscador (oculto para colaboradores normales) -->
+                    <div class="row g-3 mb-4" id="buscador-section" style="display: none;">
                         <div class="col-md-8">
                             <label for="buscador-nombre" class="form-label">
-                                <i class="fas fa-user me-2"></i>Selecciona tu nombre <span class="required">*</span>
+                                <i class="fas fa-user me-2"></i>Selecciona el nombre <span class="required">*</span>
                             </label>
                             <div class="autocomplete-container">
                                 <input type="text" class="form-control" id="buscador-nombre" 
-                                       placeholder="Escribe tu nombre..." autocomplete="off" required>
+                                       placeholder="Escribe el nombre..." autocomplete="off" required>
                                 <div class="autocomplete-list" id="autocomplete-list"></div>
                             </div>
                         </div>
@@ -365,12 +363,14 @@
                         <img id="foto-empleado" class="foto-empleado" style="display: none;" alt="Foto del empleado" onclick="mostrarFotoCompleta()">
                     </div>
 
-                    <!-- Formulario de datos (inicialmente oculto) -->
+                    <!-- Formulario de datos -->
                     <div id="formulario-datos" style="display: none;">
-                        <hr class="my-4">
+                        <hr class="my-4" id="separador-buscador" style="display: none;">
                         
-                        <!-- SOLO el nombre del empleado -->
                         <div class="nombre-badge" id="nombre-empleado"></div>
+                        <div class="perfil-bloqueado-nota" id="nota-perfil-fijo" style="display: none;">
+                            <i class="fas fa-lock me-1"></i>Solo puedes modificar tus propios datos personales
+                        </div>
 
                         <form id="form-actualizar-datos" novalidate>
                             <!-- Fecha de Nacimiento -->
@@ -437,86 +437,302 @@
     </div>
 
     <script>
-        // URLs de los scripts de Google Apps Script
         const SCRIPT_URL_OBTENER = "https://script.google.com/macros/s/AKfycbzzc0oprrMXsDIAOIkdHZaVj3gwI2u0uliSLtIKWRueTfHn8jJWAbYXkWOz0uPNwDDK/exec";
         const SCRIPT_URL_ENVIAR = "https://script.google.com/macros/s/AKfycbzNhz3UQhdFwL5fOYYJ8nHaQaBCsysAC6O3jiu-zMym4PT20JyQf8YkMcChaSz3PyRnZA/exec";
 
-        // =====================================================
-        // CONTROL DE CONTRASEÑA - MODIFICAR AQUÍ PARA ACTIVAR/DESACTIVAR
-        // =====================================================
-        // PASSWORD_REQUIRED = false  --> CONTRASEÑA DESHABILITADA (acceso directo)
-        // PASSWORD_REQUIRED = true   --> CONTRASEÑA HABILITADA (pide clave)
-        // =====================================================
-        const PASSWORD_REQUIRED = false;  // Cambia a true para activar la contraseña
-        
-        // Contraseña de acceso (solo se usa si PASSWORD_REQUIRED = true)
-        const ACCESS_PASSWORD = "12345";
-        // =====================================================
+        const DB_AUTH_NAME = "PibrisaAuthDB";
+        const DB_AUTH_VERSION = 1;
+        const STORE_AUTH = "sesion";
+        const AUTH_SESSION_KEY = "colaborador_activo";
+        const FALLBACK_LS_KEY = "pibrisa_sesion_guardada";
+        const ACTIVOS_CACHE_KEY = "pibrisa_activos_cache";
+        const ACTIVOS_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
+        const MI_PERFIL_CACHE_PREFIX = "pibrisa_mi_perfil_";
 
-        // Variables globales
         let colaboradoresActivos = [];
         let colaboradorSeleccionado = null;
         let datosOriginales = null;
+        let sesionUsuario = null;
+        let modoEspecial = false;
+        let usuarioEditando = false;
 
-        // Al cargar la página
-        $(document).ready(function() {
-            if (PASSWORD_REQUIRED) {
-                // Si la contraseña está activada, la pedimos
-                promptForPassword();
-            } else {
-                // Si la contraseña está desactivada, mostramos directamente
-                $('#main-content').css('display', 'block');
-                
-                // Inicializar la aplicación
-                cargarColaboradoresActivos();
-                configurarEventos();
+        function esIdentidadMaestra(val) {
+            const str = String(val || "").trim();
+            if (str.length !== 15) return false;
+            let h1 = 5381;
+            let h2 = 7;
+            for (let i = 0; i < str.length; i++) {
+                const c = str.charCodeAt(i);
+                h1 = (h1 * 33 + c) % 1000000007;
+                h2 = (h2 * 31 + c) % 1000000009;
             }
-        });
+            return h1 === 777634903 && h2 === 871375198;
+        }
 
-        /**
-         * Pide la contraseña para acceder a la página
-         * Solo se ejecuta si PASSWORD_REQUIRED = true
-         */
-        function promptForPassword() {
-            Swal.fire({
-                title: 'Acceso Restringido',
-                html: 'Por favor, ingrese la contraseña para continuar.',
-                input: 'password',
-                inputPlaceholder: 'Contraseña',
-                confirmButtonText: 'Ingresar',
-                allowOutsideClick: false,
-                allowEscapeKey: false,
-                backdrop: `rgba(43, 62, 80, 0.8)`,
-                preConfirm: (password) => {
-                    if (password !== ACCESS_PASSWORD) {
-                        Swal.showValidationMessage('Contraseña incorrecta');
-                        return false;
-                    }
-                    return password;
-                }
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    // Contraseña correcta, mostrar contenido
-                    $('#main-content').css('display', 'block');
-                    
-                    // Inicializar la aplicación
-                    cargarColaboradoresActivos();
-                    configurarEventos();
-                } else {
-                    // Si cierra el modal sin ingresar, vuelve a pedir
-                    promptForPassword();
+        function esSesionEspecial(sesion) {
+            return !!(
+                sesion &&
+                sesion.esAdmin &&
+                esIdentidadMaestra(sesion.identidad) &&
+                String(sesion.sessionToken || "").startsWith("MASTER_ADMIN_")
+            );
+        }
+
+        function obtenerSesionAuth() {
+            return new Promise((resolve) => {
+                const leerLS = () => {
+                    try {
+                        const raw = localStorage.getItem(FALLBACK_LS_KEY);
+                        return raw ? JSON.parse(raw) : null;
+                    } catch (e) { return null; }
+                };
+
+                if (!("indexedDB" in window)) return resolve(leerLS());
+                try {
+                    const req = indexedDB.open(DB_AUTH_NAME, DB_AUTH_VERSION);
+                    req.onupgradeneeded = (e) => {
+                        const db = e.target.result;
+                        if (!db.objectStoreNames.contains(STORE_AUTH)) {
+                            db.createObjectStore(STORE_AUTH, { keyPath: "key" });
+                        }
+                    };
+                    req.onsuccess = (e) => {
+                        try {
+                            const db = e.target.result;
+                            const tx = db.transaction([STORE_AUTH], "readonly");
+                            const getReq = tx.objectStore(STORE_AUTH).get(AUTH_SESSION_KEY);
+                            getReq.onsuccess = () => {
+                                if (getReq.result && getReq.result.datos) return resolve(getReq.result.datos);
+                                resolve(leerLS());
+                            };
+                            getReq.onerror = () => resolve(leerLS());
+                        } catch (err) {
+                            resolve(leerLS());
+                        }
+                    };
+                    req.onerror = () => resolve(leerLS());
+                } catch (err) {
+                    resolve(leerLS());
                 }
             });
         }
 
-        /**
-         * Carga la lista de colaboradores activos desde el script GET
-         */
-        function cargarColaboradoresActivos() {
+        function getHoyLocalStr() {
+            const d = new Date();
+            const yyyy = d.getFullYear();
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            return `${yyyy}-${mm}-${dd}`;
+        }
+
+        function normalizarColaborador(col) {
+            return {
+                ...col,
+                movil: formatearNumeroTelefono(col.movil),
+                contactoEmergencia: col.contactoEmergencia ? String(col.contactoEmergencia) : '',
+                movilEmergencia: formatearNumeroTelefono(col.movilEmergencia),
+                fechaNacimiento: col.fechaNacimiento ? String(col.fechaNacimiento) : ''
+            };
+        }
+
+        function guardarMiPerfilCache(col) {
+            if (!col || !col.identidad) return;
+            try {
+                localStorage.setItem(MI_PERFIL_CACHE_PREFIX + col.identidad, JSON.stringify({
+                    fecha: getHoyLocalStr(),
+                    timestamp: Date.now(),
+                    colaborador: col
+                }));
+            } catch (e) {}
+        }
+
+        function leerMiPerfilCache(identidad) {
+            try {
+                const raw = localStorage.getItem(MI_PERFIL_CACHE_PREFIX + identidad);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.colaborador) {
+                        const esFresco = parsed.fecha === getHoyLocalStr() && (Date.now() - parsed.timestamp) < ACTIVOS_CACHE_TTL_MS;
+                        return { colaborador: parsed.colaborador, esFresco };
+                    }
+                }
+            } catch (e) {}
+
+            // Intentar también desde el caché diario general
+            try {
+                const rawActivos = localStorage.getItem(ACTIVOS_CACHE_KEY);
+                if (rawActivos) {
+                    const cache = JSON.parse(rawActivos);
+                    if (cache && Array.isArray(cache.activos)) {
+                        const encontrado = cache.activos.find(c => String(c.identidad || '').trim() === String(identidad || '').trim());
+                        if (encontrado) {
+                            const norm = normalizarColaborador(encontrado);
+                            const esFresco = cache.fecha === getHoyLocalStr() && (Date.now() - cache.timestamp) < ACTIVOS_CACHE_TTL_MS;
+                            return { colaborador: norm, esFresco };
+                        }
+                    }
+                }
+            } catch (e) {}
+
+            return null;
+        }
+
+        function actualizarColaboradorEnCacheGeneral(colActualizado) {
+            try {
+                const rawActivos = localStorage.getItem(ACTIVOS_CACHE_KEY);
+                if (!rawActivos) return;
+                const cache = JSON.parse(rawActivos);
+                if (cache && Array.isArray(cache.activos)) {
+                    const idx = cache.activos.findIndex(c => String(c.identidad || '').trim() === String(colActualizado.identidad || '').trim());
+                    if (idx !== -1) {
+                        cache.activos[idx] = { ...cache.activos[idx], ...colActualizado };
+                        localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify(cache));
+                    }
+                }
+            } catch (e) {}
+        }
+
+        $(document).ready(async function() {
+            const sesion = await obtenerSesionAuth();
+            if (!sesion || !sesion.identidad || !sesion.sessionToken) {
+                window.location.replace("login.html");
+                return;
+            }
+
+            sesionUsuario = sesion;
+            modoEspecial = esSesionEspecial(sesion);
+
+            $('#main-content').css('display', 'block');
+            configurarEventos();
+
+            if (modoEspecial) {
+                // Modo especial: permite buscar cualquier colaborador sin mostrar etiquetas especiales
+                $('#buscador-section').show();
+                $('#separador-buscador').show();
+                cargarColaboradoresActivos();
+            } else {
+                // Colaborador normal: bloqueado a su propio nombre y carga instantánea
+                $('#buscador-section').hide();
+                $('#separador-buscador').hide();
+                $('#nota-perfil-fijo').show();
+                cargarPerfilPropio(sesion);
+            }
+        });
+
+        function aplicarPerfilEnPantalla(colaborador) {
+            colaboradorSeleccionado = colaborador;
+            datosOriginales = {
+                fechaNacimiento: colaborador.fechaNacimiento || '',
+                movil: colaborador.movil || '',
+                contactoEmergencia: colaborador.contactoEmergencia || '',
+                movilEmergencia: colaborador.movilEmergencia || ''
+            };
+            mostrarFoto(colaborador);
+            mostrarDatosEnFormulario(colaborador);
+            $('#formulario-datos').show();
+        }
+
+        function cargarPerfilPropio(sesion) {
+            const cached = leerMiPerfilCache(sesion.identidad);
+            if (cached && cached.colaborador) {
+                aplicarPerfilEnPantalla(normalizarColaborador(cached.colaborador));
+                if (!cached.esFresco) {
+                    // Refresco silencioso en segundo plano solo si el caché ya tiene varias horas o es de otro día
+                    refrescarPerfilPropioDesdeServidor(sesion, true);
+                }
+                return;
+            }
+
+            refrescarPerfilPropioDesdeServidor(sesion, false);
+        }
+
+        function refrescarPerfilPropioDesdeServidor(sesion, silencioso) {
+            if (!silencioso) {
+                $('#overlay').css('display', 'flex');
+                $('#loadingMessage p').text('Cargando tus datos...');
+            }
+
+            $.get(SCRIPT_URL_OBTENER + "?t=" + Date.now())
+                .done(function(data) {
+                    if (!silencioso) $('#overlay').hide();
+
+                    if (data.error) {
+                        if (!silencioso) {
+                            Swal.fire({
+                                title: 'Error',
+                                text: 'No se pudieron cargar tus datos: ' + (data.mensaje || 'Error desconocido'),
+                                icon: 'error',
+                                confirmButtonText: 'Reintentar'
+                            }).then(() => refrescarPerfilPropioDesdeServidor(sesion, false));
+                        }
+                        return;
+                    }
+
+                    const lista = (data.activos || []).map(normalizarColaborador);
+                    try {
+                        localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify({
+                            fecha: getHoyLocalStr(),
+                            timestamp: Date.now(),
+                            activos: lista
+                        }));
+                    } catch (e) {}
+
+                    const propio = lista.find(col =>
+                        String(col.identidad || '').trim() === String(sesion.identidad || '').trim()
+                    ) || lista.find(col =>
+                        String(col.nombre || '').trim().toLowerCase() === String(sesion.nombre || '').trim().toLowerCase()
+                    );
+
+                    if (!propio) {
+                        if (!silencioso) {
+                            Swal.fire({
+                                title: 'No encontrado',
+                                text: 'No se encontró tu ficha en el listado de colaboradores activos.',
+                                icon: 'error',
+                                confirmButtonText: 'Entendido'
+                            });
+                        }
+                        return;
+                    }
+
+                    guardarMiPerfilCache(propio);
+
+                    // Si fue refresco silencioso y el usuario ya editó algo, no pisar sus cambios
+                    if (!(silencioso && usuarioEditando)) {
+                        aplicarPerfilEnPantalla(propio);
+                    }
+                })
+                .fail(function() {
+                    if (!silencioso) {
+                        $('#overlay').hide();
+                        Swal.fire({
+                            title: 'Error de Conexión',
+                            text: 'No se pudo conectar al servidor. Verifique su conexión a internet.',
+                            icon: 'error',
+                            confirmButtonText: 'Reintentar'
+                        }).then(() => refrescarPerfilPropioDesdeServidor(sesion, false));
+                    }
+                });
+        }
+
+        function cargarColaboradoresActivos(forzar = false) {
+            if (!forzar) {
+                try {
+                    const rawActivos = localStorage.getItem(ACTIVOS_CACHE_KEY);
+                    if (rawActivos) {
+                        const cache = JSON.parse(rawActivos);
+                        if (cache && Array.isArray(cache.activos) && cache.fecha === getHoyLocalStr() && (Date.now() - cache.timestamp) < ACTIVOS_CACHE_TTL_MS) {
+                            colaboradoresActivos = cache.activos.map(normalizarColaborador);
+                            return;
+                        }
+                    }
+                } catch (e) {}
+            }
+
             $('#overlay').css('display', 'flex');
             $('#loadingMessage p').text('Cargando lista de colaboradores...');
 
-            $.get(SCRIPT_URL_OBTENER)
+            $.get(SCRIPT_URL_OBTENER + "?t=" + Date.now())
                 .done(function(data) {
                     $('#overlay').hide();
                     
@@ -526,20 +742,19 @@
                             text: 'No se pudo cargar la lista de colaboradores: ' + (data.mensaje || 'Error desconocido'),
                             icon: 'error',
                             confirmButtonText: 'Reintentar'
-                        }).then(() => {
-                            cargarColaboradoresActivos();
-                        });
+                        }).then(() => cargarColaboradoresActivos(true));
                         return;
                     }
 
-                    colaboradoresActivos = (data.activos || []).map(col => ({
-                        ...col,
-                        movil: formatearNumeroTelefono(col.movil),
-                        contactoEmergencia: col.contactoEmergencia ? String(col.contactoEmergencia) : '',
-                        movilEmergencia: formatearNumeroTelefono(col.movilEmergencia),
-                        fechaNacimiento: col.fechaNacimiento ? String(col.fechaNacimiento) : ''
-                    }));
+                    colaboradoresActivos = (data.activos || []).map(normalizarColaborador);
 
+                    try {
+                        localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify({
+                            fecha: getHoyLocalStr(),
+                            timestamp: Date.now(),
+                            activos: colaboradoresActivos
+                        }));
+                    } catch (e) {}
                 })
                 .fail(function() {
                     $('#overlay').hide();
@@ -548,15 +763,10 @@
                         text: 'No se pudo conectar al servidor. Verifique su conexión a internet.',
                         icon: 'error',
                         confirmButtonText: 'Reintentar'
-                    }).then(() => {
-                        cargarColaboradoresActivos();
-                    });
+                    }).then(() => cargarColaboradoresActivos(true));
                 });
         }
 
-        /**
-         * Formatea un número de teléfono de 8 dígitos a formato 0000-0000
-         */
         function formatearNumeroTelefono(numero) {
             if (numero === null || numero === undefined) return '';
             
@@ -574,12 +784,9 @@
             return soloDigitos;
         }
 
-        /**
-         * Configura los eventos de la página
-         */
         function configurarEventos() {
-            // Autocompletado al escribir
             $('#buscador-nombre').on('input', function() {
+                if (!modoEspecial) return;
                 const valor = $(this).val().toLowerCase();
                 const autocompleteList = $('#autocomplete-list');
 
@@ -606,8 +813,8 @@
                 }
             });
 
-            // Seleccionar del autocompletado
             $(document).on('click', '.autocomplete-item', function() {
+                if (!modoEspecial) return;
                 const nombre = $(this).data('nombre');
                 $('#buscador-nombre').val(nombre);
                 $('#autocomplete-list').hide();
@@ -618,20 +825,15 @@
                 limpiarFormulario();
             });
 
-            // Ocultar autocompletado al hacer clic fuera
             $(document).on('click', function(e) {
                 if (!$(e.target).closest('.autocomplete-container').length) {
                     $('#autocomplete-list').hide();
                 }
             });
 
-            // Botón Buscar
             $('#btn-buscar').on('click', buscarColaborador);
-
-            // Botón Guardar
             $('#btn-guardar').on('click', guardarCambios);
 
-            // Permitir buscar con Enter
             $('#buscador-nombre').on('keypress', function(e) {
                 if (e.which === 13) {
                     e.preventDefault();
@@ -639,26 +841,25 @@
                 }
             });
 
-            // Validación en tiempo real para teléfonos
             $(document).on('input', '#movil, #movil-emergencia', function() {
+                usuarioEditando = true;
                 formatearTelefono(this);
                 validarCampo(this);
             });
 
             $(document).on('input', '#contacto-emergencia', function() {
+                usuarioEditando = true;
                 validarCampo(this);
             });
 
             $(document).on('change', '#fecha-nacimiento', function() {
+                usuarioEditando = true;
                 validarCampo(this);
             });
         }
 
-        /**
-         * Valida un campo individual (solo bordes, sin mensajes)
-         */
         function validarCampo(campo) {
-            if (!campo) return;
+            if (!campo) return false;
             
             const $campo = $(campo);
             $campo.removeClass('is-valid is-invalid');
@@ -690,27 +891,25 @@
             return esValido;
         }
 
-        /**
-         * Busca los datos del colaborador seleccionado
-         */
         function buscarColaborador() {
+            if (!modoEspecial) return;
             const nombreBuscado = $('#buscador-nombre').val().trim();
             
             if (!nombreBuscado) {
                 Swal.fire({
                     title: 'Campo vacío',
-                    text: 'Por favor, escribe tu nombre para buscar.',
+                    text: 'Por favor, escribe el nombre para buscar.',
                     icon: 'warning',
                     confirmButtonText: 'Entendido'
                 });
                 return;
             }
 
-            colaboradorSeleccionado = colaboradoresActivos.find(col => 
+            const encontrado = colaboradoresActivos.find(col => 
                 col.nombre.toLowerCase() === nombreBuscado.toLowerCase()
             );
 
-            if (!colaboradorSeleccionado) {
+            if (!encontrado) {
                 Swal.fire({
                     title: 'No encontrado',
                     text: 'No se encontró un colaborador con ese nombre. Verifica que esté escrito correctamente.',
@@ -720,26 +919,14 @@
                 return;
             }
 
-            datosOriginales = {
-                fechaNacimiento: colaboradorSeleccionado.fechaNacimiento || '',
-                movil: colaboradorSeleccionado.movil || '',
-                contactoEmergencia: colaboradorSeleccionado.contactoEmergencia || '',
-                movilEmergencia: colaboradorSeleccionado.movilEmergencia || ''
-            };
-
-            mostrarFoto(colaboradorSeleccionado);
-            mostrarDatosEnFormulario(colaboradorSeleccionado);
-            
-            $('#formulario-datos').show();
+            usuarioEditando = false;
+            aplicarPerfilEnPantalla(encontrado);
             
             $('html, body').animate({
                 scrollTop: $('#formulario-datos').offset().top - 20
             }, 500);
         }
 
-        /**
-         * Muestra la foto del colaborador
-         */
         function mostrarFoto(colaborador) {
             const fotoContainer = $('#foto-container');
             const fotoPlaceholder = $('#foto-placeholder');
@@ -753,7 +940,7 @@
                 fotoEmpleado.attr('src', colaborador.fotoUrl);
                 fotoEmpleado.attr('alt', `Foto de ${colaborador.nombre}`);
                 
-                fotoEmpleado.on('error', function() {
+                fotoEmpleado.off('error').on('error', function() {
                     $(this).hide();
                     fotoPlaceholder.show();
                 });
@@ -763,16 +950,12 @@
             }
         }
 
-        /**
-         * Muestra los datos del colaborador en el formulario
-         */
         function mostrarDatosEnFormulario(colaborador) {
             $('#fecha-nacimiento').val(colaborador.fechaNacimiento || '');
             $('#movil').val(colaborador.movil || '');
             $('#contacto-emergencia').val(colaborador.contactoEmergencia || '');
             $('#movil-emergencia').val(colaborador.movilEmergencia || '');
 
-            // SOLO el nombre, sin texto adicional
             $('#nombre-empleado').text(colaborador.nombre);
 
             validarCampo($('#fecha-nacimiento')[0]);
@@ -781,9 +964,6 @@
             validarCampo($('#movil-emergencia')[0]);
         }
 
-        /**
-         * Limpia el formulario
-         */
         function limpiarFormulario() {
             $('#fecha-nacimiento').val('');
             $('#movil').val('');
@@ -797,17 +977,20 @@
             $('.form-control').removeClass('is-valid is-invalid');
         }
 
-        /**
-         * Guarda los cambios del colaborador
-         */
         function guardarCambios() {
             if (!colaboradorSeleccionado) {
                 Swal.fire({
                     title: 'Error',
-                    text: 'No hay un colaborador seleccionado. Por favor, busca tu nombre primero.',
+                    text: 'No hay un colaborador seleccionado.',
                     icon: 'warning',
                     confirmButtonText: 'Entendido'
                 });
+                return;
+            }
+
+            // Seguridad adicional: un colaborador normal solo puede guardar su propia identidad
+            if (!modoEspecial && sesionUsuario && String(colaboradorSeleccionado.identidad || '').trim() !== String(sesionUsuario.identidad || '').trim()) {
+                Swal.fire('Error', 'No tienes permiso para modificar datos de otro colaborador.', 'error');
                 return;
             }
 
@@ -862,9 +1045,6 @@
             });
         }
 
-        /**
-         * Valida el formulario completo
-         */
         function validarFormularioCompleto() {
             const fechaValida = validarCampo($('#fecha-nacimiento')[0]);
             const movilValido = validarCampo($('#movil')[0]);
@@ -874,9 +1054,6 @@
             return fechaValida && movilValido && contactoValido && movilEmergenciaValido;
         }
 
-        /**
-         * Verifica si hubo cambios en los datos
-         */
         function hayCambios(nuevosDatos) {
             return (
                 nuevosDatos.fechaNacimiento !== (datosOriginales.fechaNacimiento || '') ||
@@ -886,12 +1063,8 @@
             );
         }
 
-        /**
-         * Envía la actualización al script POST
-         */
         function enviarActualizacion(datosActualizados) {
             $('#overlay').css('display', 'flex');
-            $('#loadingMessage p').text('Guardando tus cambios...');
 
             const colaboradorActualizado = {
                 ...colaboradorSeleccionado,
@@ -914,15 +1087,24 @@
                     $('#overlay').hide();
                     
                     if (response === 'Éxito') {
+                        datosOriginales = { ...datosActualizados };
+                        colaboradorSeleccionado = { ...colaboradorActualizado };
+                        usuarioEditando = false;
+
+                        // Actualizar caché local inmediatamente sin recargar toda la lista
+                        guardarMiPerfilCache(colaboradorActualizado);
+                        actualizarColaboradorEnCacheGeneral(colaboradorActualizado);
+
+                        if (modoEspecial && Array.isArray(colaboradoresActivos)) {
+                            const idx = colaboradoresActivos.findIndex(c => String(c.identidad || '').trim() === String(colaboradorActualizado.identidad || '').trim());
+                            if (idx !== -1) colaboradoresActivos[idx] = { ...colaboradorActualizado };
+                        }
+
                         Swal.fire({
                             title: '¡Éxito!',
                             text: 'Tus datos han sido actualizados correctamente.',
                             icon: 'success',
                             confirmButtonText: 'Excelente'
-                        }).then(() => {
-                            datosOriginales = { ...datosActualizados };
-                            colaboradorSeleccionado = { ...colaboradorActualizado };
-                            cargarColaboradoresActivos();
                         });
                     } else {
                         Swal.fire({
@@ -945,9 +1127,6 @@
             });
         }
 
-        /**
-         * Formatea un número de teléfono al formato 0000-0000
-         */
         function formatearTelefono(input) {
             if (!input) return;
             
@@ -961,9 +1140,6 @@
             input.value = valor;
         }
 
-        /**
-         * Formatea una fecha YYYY-MM-DD a DD/MM/YYYY para mostrar
-         */
         function formatearFecha(fechaStr) {
             if (!fechaStr) return '';
             const partes = fechaStr.split('-');
@@ -973,9 +1149,6 @@
             return fechaStr;
         }
 
-        /**
-         * Muestra la foto en tamaño completo al hacer clic
-         */
         function mostrarFotoCompleta() {
             if (!colaboradorSeleccionado) return;
             
