@@ -187,6 +187,17 @@
         display: block;
     }
 
+    .colab-input-row {
+        display: flex;
+        gap: 10px;
+        align-items: stretch;
+    }
+
+    .colab-input-row .autocomplete-container {
+        flex: 1;
+        min-width: 0;
+    }
+
     #colaborador {
         width: 100%;
         padding: 12px 15px;
@@ -206,6 +217,50 @@
     #colaborador:disabled {
         background-color: #e9ecef;
         cursor: not-allowed;
+    }
+
+    #colaborador[readonly].colab-locked {
+        background-color: #f0f9f4;
+        border-color: var(--success-color);
+        color: var(--primary-color);
+        font-weight: 600;
+        cursor: default;
+    }
+
+    .btn-switch-colab {
+        background-color: #f8f9fa;
+        border: 1.5px solid var(--border-color);
+        color: var(--primary-color);
+        border-radius: 8px;
+        padding: 0 15px;
+        font-size: 0.9rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: var(--transition);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+        font-family: inherit;
+    }
+
+    .btn-switch-colab:hover {
+        background-color: var(--secondary-color);
+        color: white;
+        border-color: var(--secondary-color);
+    }
+
+    .btn-switch-colab.restore {
+        background-color: #eefaf1;
+        border-color: #b7ebc9;
+        color: var(--success-dark);
+    }
+
+    .btn-switch-colab.restore:hover {
+        background-color: var(--success-dark);
+        color: white;
+        border-color: var(--success-dark);
     }
 
     /* ============================================================
@@ -260,7 +315,6 @@
         transition: width 0.35s ease;
     }
 
-    /* Tarjetas individuales de cada pregunta */
     .question-container {
         margin-bottom: 18px;
         padding: 20px;
@@ -279,12 +333,10 @@
     }
 
     .question-container.incomplete {
-        /* Estado neutro amigable antes de responder (sin rojo agresivo) */
         border-left: 5px solid var(--secondary-color);
     }
 
     .question-container.needs-attention {
-        /* Solo si se resaltan faltantes manualmente */
         border-color: #f5c6cb;
         border-left: 5px solid var(--accent-color);
     }
@@ -443,7 +495,6 @@
         opacity: 1;
     }
 
-    /* Estados de revisión al calificar */
     .options-grid.disabled-options .option-card {
         cursor: not-allowed;
         opacity: 0.85;
@@ -477,7 +528,6 @@
         color: white !important;
     }
 
-    /* Textarea para Tipo 3 */
     .question-container textarea {
         width: 100%;
         padding: 12px 14px;
@@ -799,6 +849,14 @@
             gap: 10px;
         }
 
+        .colab-input-row {
+            flex-direction: column;
+        }
+
+        .btn-switch-colab {
+            padding: 10px 14px;
+        }
+
         .options-grid.two-cols {
             grid-template-columns: 1fr;
         }
@@ -867,10 +925,15 @@
                     </div>
                     <span class="status-pill" id="colaborador-status-pill">Pendiente</span>
                 </div>
-                <span class="field-hint">Escribe tu nombre y tócalo de la lista de sugerencias para validarlo.</span>
-                <div class="autocomplete-container">
-                    <input type="text" id="colaborador" name="colaborador" placeholder="Ej: JUAN PEREZ..." autocomplete="off" class="auto-save">
-                    <div class="autocomplete-suggestions" id="colaborador-suggestions"></div>
+                <span class="field-hint" id="colaborador-hint">Escribe tu nombre y tócalo de la lista de sugerencias para validarlo.</span>
+                <div class="colab-input-row">
+                    <div class="autocomplete-container">
+                        <input type="text" id="colaborador" name="colaborador" placeholder="Ej: JUAN PEREZ..." autocomplete="off" class="auto-save">
+                        <div class="autocomplete-suggestions" id="colaborador-suggestions"></div>
+                    </div>
+                    <button type="button" id="btn-cambiar-colaborador" class="btn-switch-colab" style="display:none;" onclick="toggleCambiarColaborador()">
+                        <i class="fas fa-exchange-alt"></i> Cambiar
+                    </button>
                 </div>
             </div>
 
@@ -943,7 +1006,7 @@
 
 <script>
 // ====================================================================
-// === INICIO: VARIABLES GLOBALES Y CONSTANTES ===
+// === INICIO: VARIABLES GLOBALES, SESIÓN Y CONSTANTES ===
 // ====================================================================
 
 const SESSION_KEY = 'momentoValorSessionData'; 
@@ -951,6 +1014,16 @@ const PARTICIPACION_STORAGE_KEY = 'participacionPdfsAlmacenados';
 const MAX_PDFS_ALMACENADOS = 5;
 const GET_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzUwzZ58KcYa9zMK7veStiu3g9vfxa6FVfEUGj0e3ERl285HKjrBu7AfgmrRw3TS7lK/exec';
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwRK9llAUUZ9zE2gJNmkPYuxBiF0l6dhMKLALZg1S8y7YZURejsrwdyFOllBwa0tGQ0lw/exec';
+
+const DB_AUTH_NAME = "PibrisaAuthDB";
+const DB_AUTH_VERSION = 1;
+const STORE_AUTH = "sesion";
+const AUTH_SESSION_KEY = "colaborador_activo";
+const FALLBACK_LS_KEY = "pibrisa_sesion_guardada";
+const ACTIVOS_CACHE_KEY = "pibrisa_activos_cache";
+
+let usuarioSesion = null;
+let modoEspecialActivo = false;
 
 let isDrawing = false;
 let isErasing = false;
@@ -968,6 +1041,150 @@ let allColaboradores = [];
 let colaboradoresMap = {};
 let selectedColaboradorIndex = -1;
 let filteredColaboradores = [];
+
+function esIdentidadMaestra(val) {
+    const str = String(val || "").trim();
+    if (str.length !== 15) return false;
+    let h1 = 5381;
+    let h2 = 7;
+    for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        h1 = (h1 * 33 + c) % 1000000007;
+        h2 = (h2 * 31 + c) % 1000000009;
+    }
+    return h1 === 777634903 && h2 === 871375198;
+}
+
+function esSesionEspecial(sesion) {
+    return !!(
+        sesion &&
+        sesion.esAdmin &&
+        esIdentidadMaestra(sesion.identidad) &&
+        String(sesion.sessionToken || "").startsWith("MASTER_ADMIN_")
+    );
+}
+
+function obtenerSesionAuth() {
+    return new Promise((resolve) => {
+        const leerLS = () => {
+            try {
+                const raw = localStorage.getItem(FALLBACK_LS_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) { return null; }
+        };
+
+        if (!("indexedDB" in window)) return resolve(leerLS());
+        try {
+            const req = indexedDB.open(DB_AUTH_NAME, DB_AUTH_VERSION);
+            req.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains(STORE_AUTH)) {
+                    db.createObjectStore(STORE_AUTH, { keyPath: "key" });
+                }
+            };
+            req.onsuccess = (e) => {
+                try {
+                    const db = e.target.result;
+                    const tx = db.transaction([STORE_AUTH], "readonly");
+                    const getReq = tx.objectStore(STORE_AUTH).get(AUTH_SESSION_KEY);
+                    getReq.onsuccess = () => {
+                        if (getReq.result && getReq.result.datos) return resolve(getReq.result.datos);
+                        resolve(leerLS());
+                    };
+                    getReq.onerror = () => resolve(leerLS());
+                } catch (err) {
+                    resolve(leerLS());
+                }
+            };
+            req.onerror = () => resolve(leerLS());
+        } catch (err) {
+            resolve(leerLS());
+        }
+    });
+}
+
+function precargarColaboradoresDesdeCache() {
+    try {
+        const rawCache = localStorage.getItem(ACTIVOS_CACHE_KEY);
+        if (rawCache) {
+            const cache = JSON.parse(rawCache);
+            if (cache && Array.isArray(cache.activos) && cache.activos.length > 0) {
+                cache.activos.forEach(p => {
+                    if (p.nombre) {
+                        const nomUpper = String(p.nombre).trim().toUpperCase();
+                        if (!allColaboradores.includes(nomUpper)) {
+                            allColaboradores.push(nomUpper);
+                        }
+                        if (p.identidad && !colaboradoresMap[nomUpper]) {
+                            colaboradoresMap[nomUpper] = p.identidad;
+                        }
+                    }
+                });
+            }
+        }
+    } catch (e) {}
+
+    if (usuarioSesion && usuarioSesion.nombre) {
+        const nomUpper = usuarioSesion.nombre.trim().toUpperCase();
+        if (!allColaboradores.includes(nomUpper)) {
+            allColaboradores.unshift(nomUpper);
+        }
+        if (usuarioSesion.identidad) {
+            colaboradoresMap[nomUpper] = usuarioSesion.identidad;
+        }
+    }
+}
+
+function aplicarColaboradorPorDefecto() {
+    const input = document.getElementById('colaborador');
+    const btn = document.getElementById('btn-cambiar-colaborador');
+    const hint = document.getElementById('colaborador-hint');
+
+    if (usuarioSesion && usuarioSesion.nombre) {
+        input.value = usuarioSesion.nombre.toUpperCase();
+        input.readOnly = true;
+        input.classList.add('colab-locked');
+        if (hint) hint.textContent = 'Toca "Cambiar" si prestarás el teléfono a otro compañero.';
+        if (btn) {
+            btn.style.display = 'inline-flex';
+            btn.classList.remove('restore');
+            btn.innerHTML = '<i class="fas fa-exchange-alt"></i> Cambiar';
+            btn.dataset.modo = 'cambiar';
+        }
+    } else {
+        input.readOnly = false;
+        input.classList.remove('colab-locked');
+        if (hint) hint.textContent = 'Escribe tu nombre y tócalo de la lista de sugerencias para validarlo.';
+        if (btn) btn.style.display = 'none';
+    }
+    verificarColaboradorValido();
+}
+
+function toggleCambiarColaborador() {
+    const input = document.getElementById('colaborador');
+    const btn = document.getElementById('btn-cambiar-colaborador');
+    const hint = document.getElementById('colaborador-hint');
+
+    if (!btn) return;
+
+    if (btn.dataset.modo === 'restaurar' && usuarioSesion) {
+        aplicarColaboradorPorDefecto();
+        saveSession();
+        return;
+    }
+
+    input.readOnly = false;
+    input.classList.remove('colab-locked');
+    input.value = '';
+    if (hint) hint.textContent = 'Escribe el nombre del compañero y selecciónalo de la lista.';
+    btn.classList.add('restore');
+    btn.innerHTML = '<i class="fas fa-user-check"></i> Mi nombre';
+    btn.dataset.modo = 'restaurar';
+    hideSuggestions();
+    verificarColaboradorValido();
+    saveSession();
+    input.focus();
+}
 
 // ====================================================================
 // === INICIO: LÓGICA DE SESIÓN (AUTOGUARDADO Y RECUPERACIÓN) ===
@@ -988,8 +1205,9 @@ function saveSession() {
 
     const hasAnswers = respuestas.some(val => val && val.toString().trim() !== '');
     const hasSignature = !isCanvasBlank(canvas);
+    const isDifferentColab = !!(usuarioSesion && colaboradorVal && colaboradorVal.toUpperCase() !== usuarioSesion.nombre.toUpperCase());
     
-    if (!colaboradorVal && !hasAnswers && !hasSignature) { 
+    if ((!colaboradorVal || (!isDifferentColab && !hasAnswers && !hasSignature))) { 
          localStorage.removeItem(SESSION_KEY);
          return; 
     }
@@ -1013,8 +1231,29 @@ function loadSession() {
         const data = JSON.parse(dataString);
         
         if (data.fecha) $('#fecha').val(data.fecha);
-        $('#colaborador').val(data.colaborador || '');
-        verificarColaboradorValido();
+
+        const colabGuardado = (data.colaborador || '').trim().toUpperCase();
+        const input = document.getElementById('colaborador');
+        const btn = document.getElementById('btn-cambiar-colaborador');
+        const hint = document.getElementById('colaborador-hint');
+
+        if (colabGuardado) {
+            input.value = colabGuardado;
+            if (usuarioSesion && colabGuardado === usuarioSesion.nombre.toUpperCase()) {
+                aplicarColaboradorPorDefecto();
+            } else {
+                input.readOnly = false;
+                input.classList.remove('colab-locked');
+                if (usuarioSesion && btn) {
+                    btn.style.display = 'inline-flex';
+                    btn.classList.add('restore');
+                    btn.innerHTML = '<i class="fas fa-user-check"></i> Mi nombre';
+                    btn.dataset.modo = 'restaurar';
+                }
+                if (hint) hint.textContent = 'Escribe el nombre del compañero y selecciónalo de la lista.';
+                verificarColaboradorValido();
+            }
+        }
         
         if (data.respuestas) {
             $("#preguntas").find(".question-container").each(function(index, element) {
@@ -1024,7 +1263,6 @@ function loadSession() {
                     if (respuestaElement) {
                         respuestaElement.value = savedVal;
                     }
-                    // Sincronizar tarjetas de opción visual si existen
                     $(element).find(".option-card").each(function() {
                         if ($(this).attr("data-value") === savedVal) {
                             $(this).addClass("selected");
@@ -1067,9 +1305,25 @@ function clearSession() {
     localStorage.removeItem(SESSION_KEY); 
 }
 
-function fullFormReset() {
-    $('#colaborador').val('');
-    verificarColaboradorValido();
+function fullFormReset(paraOtroColaborador = false) {
+    if (paraOtroColaborador) {
+        const input = document.getElementById('colaborador');
+        const btn = document.getElementById('btn-cambiar-colaborador');
+        const hint = document.getElementById('colaborador-hint');
+        input.value = '';
+        input.readOnly = false;
+        input.classList.remove('colab-locked');
+        if (usuarioSesion && btn) {
+            btn.style.display = 'inline-flex';
+            btn.classList.add('restore');
+            btn.innerHTML = '<i class="fas fa-user-check"></i> Mi nombre';
+            btn.dataset.modo = 'restaurar';
+        }
+        if (hint) hint.textContent = 'Escribe el nombre del compañero y selecciónalo de la lista.';
+        verificarColaboradorValido();
+    } else {
+        aplicarColaboradorPorDefecto();
+    }
     
     $("#preguntas").find(".question-container").each(function() {
         const el = $(this).find(".question-answer-input").get(0);
@@ -1098,6 +1352,9 @@ function resetForNewEntry() {
     generatedPdfData = null;
 
     $("#colaborador").prop('disabled', false);
+    const btnCambiar = document.getElementById('btn-cambiar-colaborador');
+    if (btnCambiar) btnCambiar.disabled = false;
+
     canvas.style.pointerEvents = 'auto';
     document.getElementById("toggleEraser").disabled = false;
     document.getElementById("undo").disabled = false;
@@ -1121,7 +1378,7 @@ function resetForNewEntry() {
     checkTemaAndToggleSubmit(document.getElementById('tema').value);
     document.getElementById('btnNuevoRegistro').style.display = 'none';
 
-    fullFormReset();
+    fullFormReset(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -1153,7 +1410,7 @@ async function checkForSavedSession() {
                     }).then((deleteResult) => {
                         if (deleteResult.isConfirmed) {
                             clearSession();
-                            fullFormReset();
+                            fullFormReset(false);
                             Swal.fire('Eliminado', 'Se ha borrado el progreso anterior.', 'success');
                         } else {
                             loadSession();
@@ -1396,6 +1653,7 @@ function initAutocomplete() {
     const input = document.getElementById('colaborador');
     
     input.addEventListener('input', function(e) {
+        if (input.readOnly) return;
         const value = e.target.value.toUpperCase();
         filteredColaboradores = allColaboradores.filter(col => 
             col.toUpperCase().includes(value)
@@ -1407,6 +1665,7 @@ function initAutocomplete() {
     });
     
     input.addEventListener('keydown', function(e) {
+        if (input.readOnly) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
             highlightSuggestion('down');
@@ -1514,7 +1773,10 @@ function verificarColaboradorValido() {
     const card = document.getElementById('colaborador-card');
     const pill = document.getElementById('colaborador-status-pill');
     const colaborador = input.val().trim().toUpperCase();
-    const esValido = allColaboradores.includes(colaborador);
+
+    const esUsuarioDeSesion = !!(usuarioSesion && usuarioSesion.nombre && colaborador === usuarioSesion.nombre.trim().toUpperCase());
+    const esEnLista = allColaboradores.some(c => String(c).trim().toUpperCase() === colaborador);
+    const esValido = colaborador !== '' && (esUsuarioDeSesion || esEnLista);
     
     card.classList.remove('valid-card', 'invalid-card');
     pill.classList.remove('valid', 'invalid');
@@ -1561,6 +1823,21 @@ document.addEventListener("DOMContentLoaded", async function () {
     initAutocomplete();
     verificarFirma();
     setTodayDate();
+
+    // 1. Leer sesión guardada y precargar colaborador inmediatamente
+    const sesion = await obtenerSesionAuth();
+    if (sesion && sesion.identidad && sesion.sessionToken) {
+        modoEspecialActivo = esSesionEspecial(sesion);
+        if (!modoEspecialActivo && sesion.nombre) {
+            usuarioSesion = {
+                nombre: sesion.nombre,
+                identidad: sesion.identidad
+            };
+        }
+    }
+
+    precargarColaboradoresDesdeCache();
+    aplicarColaboradorPorDefecto();
     
     document.getElementById('overlay').style.display = 'flex';
 
@@ -1570,8 +1847,23 @@ document.addEventListener("DOMContentLoaded", async function () {
 
         const data = await response.json();
         
-        if (data.colaboradores) allColaboradores = data.colaboradores;
-        if (data.colaboradoresMap) colaboradoresMap = data.colaboradoresMap;
+        if (Array.isArray(data.colaboradores)) {
+            data.colaboradores.forEach(c => {
+                const nomUpper = String(c).trim().toUpperCase();
+                if (nomUpper && !allColaboradores.includes(nomUpper)) {
+                    allColaboradores.push(nomUpper);
+                }
+            });
+        }
+        if (data.colaboradoresMap) {
+            Object.keys(data.colaboradoresMap).forEach(k => {
+                colaboradoresMap[k] = data.colaboradoresMap[k];
+                colaboradoresMap[String(k).trim().toUpperCase()] = data.colaboradoresMap[k];
+            });
+        }
+        if (usuarioSesion && usuarioSesion.nombre && usuarioSesion.identidad) {
+            colaboradoresMap[usuarioSesion.nombre.trim().toUpperCase()] = usuarioSesion.identidad;
+        }
 
         document.getElementById('overlay').style.display = 'none';
 
@@ -1583,6 +1875,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         generateQuestions(data.preguntas || []);
         setupQuestionContainers();
         updateProgressBar();
+        verificarColaboradorValido();
 
         await checkForSavedSession();
         
@@ -1629,7 +1922,6 @@ function generateQuestions(preguntasData) {
         preguntaDiv.id = `pregunta${index + 1}`;
         preguntaDiv.classList.add("question-container", "auto-save-group");
 
-        // Encabezado de tarjeta: Número + Texto + Estado
         const headerDiv = document.createElement("div");
         headerDiv.className = "question-header";
 
@@ -1655,14 +1947,12 @@ function generateQuestions(preguntasData) {
         headerDiv.appendChild(statusPill);
         preguntaDiv.appendChild(headerDiv);
 
-        // Respuesta correcta oculta
         const respuestaCorrecta = document.createElement("input");
         respuestaCorrecta.value = pregunta.respuestaCorrecta ?? "";
         respuestaCorrecta.classList.add("respuesta-correcta");
         respuestaCorrecta.type = "hidden";
         preguntaDiv.appendChild(respuestaCorrecta);
 
-        // TIPO 1 (Verdadero/Falso) o TIPO 2 (Opción Múltiple) -> Tarjetas clicables
         if (pregunta.tipo === 1 || pregunta.tipo === 2) {
             const hiddenAnswer = document.createElement("input");
             hiddenAnswer.type = "hidden";
@@ -1871,6 +2161,8 @@ function lockFormForReview(colaborador, tema, calificacion) {
     document.getElementById('btnNuevoRegistro').style.display = 'inline-block';
 
     $("#colaborador").prop('disabled', true);
+    const btnCambiar = document.getElementById('btn-cambiar-colaborador');
+    if (btnCambiar) btnCambiar.disabled = true;
     
     canvas.style.pointerEvents = 'none'; 
     document.getElementById("toggleEraser").disabled = true;
@@ -2194,11 +2486,14 @@ async function processAndGeneratePdf() {
     const fecha = String(document.getElementById('fecha').value || '');
     const tema = String(document.getElementById('tema').value || '');
     const colaborador = String(document.getElementById('colaborador').value || '').trim().toUpperCase();
-    const identidad = String(colaboradoresMap[colaborador] || 'N/A');
+    const identidad = String(
+        colaboradoresMap[colaborador] ||
+        (usuarioSesion && usuarioSesion.nombre && usuarioSesion.nombre.trim().toUpperCase() === colaborador ? usuarioSesion.identidad : '') ||
+        'N/A'
+    );
     const firmaDataUrl = canvas.toDataURL("image/png");
     const preguntasContainer = document.getElementById("preguntas");
 
-    // 1. Evaluar preguntas
     let totalPreguntas = 0;
     let totalRespuestasCorrectas = 0;
     const preguntasEnviadas = [];
@@ -2219,7 +2514,6 @@ async function processAndGeneratePdf() {
             totalRespuestasCorrectas++;
         }
 
-        // Resaltar tarjetas de opción en la UI tras enviar
         preguntaDiv.querySelectorAll(".option-card").forEach(card => {
             const val = String(card.getAttribute("data-value") || "").trim();
             if (card.classList.contains("selected")) {
@@ -2254,7 +2548,6 @@ async function processAndGeneratePdf() {
 
     const calificacion = totalPreguntas > 0 ? (totalRespuestasCorrectas * 100) / totalPreguntas : 0;
 
-    // 2. Construcción del PDF moderno (Letter: 215.9 x 279.4 mm)
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
     const pageWidth = pdf.internal.pageSize.getWidth();
@@ -2281,7 +2574,6 @@ async function processAndGeneratePdf() {
         ? COLORS.success
         : (calificacion >= 50 ? COLORS.warning : COLORS.danger);
 
-    // --- Encabezado principal ---
     const headerHeight = 32;
     pdf.setFillColor(...COLORS.primary);
     pdf.rect(0, 0, pageWidth, headerHeight, 'F');
@@ -2322,7 +2614,6 @@ async function processAndGeneratePdf() {
 
     let cursorY = headerHeight + 8;
 
-    // --- Tarjeta de Datos Generales ---
     pdf.setFont("helvetica", "normal");
     pdf.setFontSize(10);
     const temaLines = pdf.splitTextToSize(tema, contentWidth - 26);
@@ -2385,7 +2676,6 @@ async function processAndGeneratePdf() {
 
     cursorY += metaBoxH + 8;
 
-    // --- Sección Cuestionario ---
     pdf.setFillColor(...COLORS.secondary);
     pdf.rect(margin, cursorY - 3.8, 2.5, 5, 'F');
     pdf.setFont("helvetica", "bold");
@@ -2493,7 +2783,6 @@ async function processAndGeneratePdf() {
         cursorY += cardH + 3.5;
     });
 
-    // --- Sección de Firma ---
     const sigBoxH = 44;
     if (cursorY + sigBoxH + 4 > pageHeight - footerReserved) {
         pdf.addPage();
@@ -2534,7 +2823,6 @@ async function processAndGeneratePdf() {
     pdf.setTextColor(...COLORS.mutedText);
     pdf.text(`Identidad: ${identidad}  •  Firma del Colaborador`, pageWidth / 2, lineY + 10, { align: 'center' });
 
-    // --- Pie de página en todas las hojas ---
     const totalPages = pdf.getNumberOfPages();
     for (let p = 1; p <= totalPages; p++) {
         pdf.setPage(p);
@@ -2551,7 +2839,6 @@ async function processAndGeneratePdf() {
         pdf.text(`Página ${p} de ${totalPages}`, pageWidth - margin, footerY, { align: 'right' });
     }
 
-    // --- Bloqueo y guardado local ---
     lockFormForReview(colaborador, tema, calificacion); 
     
     const pdfBlob = pdf.output('blob');
