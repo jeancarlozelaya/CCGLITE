@@ -1052,6 +1052,19 @@
         
         <div class="app-container">
             <div class="menu-container">
+
+                <div class="menu-item folder-item" onclick="promptForEncargadas()">
+                    <span><i class="fas fa-folder"></i></span>
+                    <p>Gestión de Encargadas</p>
+                </div>
+
+                <div class="menu-item folder-item" onclick="window.location.href='Pag - Gestión y Bienestar.html';">
+                    <span><i class="fas fa-folder"></i></span>
+                    <p>Gestión y Bienestar</p>
+                </div>
+                
+                <div class="separator"></div>
+
                 <div class="menu-item folder-item" onclick="window.location.href='Primeros Pasos/Pag - Primeros Pasos.html';">
                     <span><i class="fas fa-folder"></i></span>
                     <p>Primeros Pasos</p>
@@ -1061,13 +1074,13 @@
                     <span><i class="fas fa-folder"></i></span>
                     <p>Reportería</p>
                 </div>
-                
+
                 <div class="separator"></div>
 
-                <div class="menu-item folder-item" onclick="window.location.href='Pag - Gestión y Bienestar.html';">
-                    <span><i class="fas fa-folder"></i></span>
-                    <p>Gestión y Bienestar</p>
-                </div>  
+                <div class="menu-item" onclick="window.location.href='Control de Llaves.html';">
+                    <span><i class="fa-solid fa-key"></i></span>
+                    <p>Control de Llaves</p>
+                </div>    
 
                 <div class="menu-item" onclick="window.location.href='Registro de Participación.html';">
                     <span><i class="fa-solid fa-graduation-cap"></i></span>
@@ -1075,18 +1088,13 @@
                 </div>
 
                 <div class="separator"></div>
-
-                <div class="menu-item" onclick="window.location.href='Control de Llaves.html';">
-                    <span><i class="fa-solid fa-key"></i></span>
-                    <p>Control de Llaves</p>
-                </div>       
                 
+                <!--
                 <div class="menu-item" onclick="cargarPlanificacion()">
                     <span><i class="fas fa-calendar-alt"></i></span>
                     <p>Planificación Semana <span id="week-display" style="font-size: inherit;">#</span></p>
                 </div>
-                
-                <div class="separator"></div>
+                -->
                 
                 <div class="menu-item" onclick="mostrarInfo()">
                     <span><i class="fas fa-info-circle"></i></span>
@@ -1376,6 +1384,49 @@
         }, INTERVALO_VALIDACION_MS);
 
         // ============================================
+        // CONTRASEÑA GESTIÓN DE ENCARGADAS
+        // ============================================
+        function promptForEncargadas() {
+            const sessionKey = 'encargadasSessionTimestamp';
+            const sessionStart = localStorage.getItem(sessionKey);
+
+            if (sessionStart) {
+                const twentyFourHours = 24 * 60 * 60 * 1000;
+                const timeElapsed = new Date().getTime() - parseInt(sessionStart, 10);
+
+                if (timeElapsed < twentyFourHours) {
+                    window.location.href = 'Gestión de Encargadas/Pag - Encargadas.html';
+                    return;
+                }
+            }
+
+            Swal.fire({
+                title: 'Acceso Restringido',
+                html: 'Ingrese la contraseña para acceder al contenido bloqueado.',
+                input: 'password',
+                inputPlaceholder: 'Contraseña',
+                confirmButtonText: 'Ingresar',
+                showCancelButton: true,
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false,
+                allowEscapeKey: false,
+                backdrop: `rgba(43, 62, 80, 0.8)`,
+                preConfirm: (password) => {
+                    if (password !== 'macdel1') {
+                        Swal.showValidationMessage('Contraseña incorrecta');
+                        return false;
+                    }
+                    return password;
+                }
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    localStorage.setItem(sessionKey, new Date().getTime().toString());
+                    window.location.href = 'datosencargadas.html';
+                }
+            });
+        }
+
+        // ============================================
         // AÑO EN FOOTER
         // ============================================
         document.getElementById('current-year').textContent = new Date().getFullYear();
@@ -1486,7 +1537,6 @@
                     activos: activos
                 }));
 
-                // Limpiar caché individual anterior para que tome los datos recién consultados
                 try {
                     Object.keys(localStorage).forEach((k) => {
                         if (k.startsWith('pibrisa_mi_perfil_')) {
@@ -1498,7 +1548,7 @@
                 mostrarIconoRegaloSiHayCumple(activos);
 
                 statusEl.className = 'sync-collab-status success';
-                statusEl.innerHTML = `<i class="fas fa-check-circle"></i> Lista actualizada.`;
+                statusEl.innerHTML = `<i class="fas fa-check-circle"></i> Lista actualizada (${activos.length} colaboradores).`;
             } catch (err) {
                 console.error('Error al actualizar lista de colaboradores:', err);
                 statusEl.className = 'sync-collab-status error';
