@@ -1,7 +1,7 @@
 // Archivo: sw-index.js
 
 // ⚠️ IMPORTANTE: Cambia esta versión CADA VEZ que hagas cambios
-const CACHE_NAME_INDEX = 'pibrisa-index-v1.0.1'; 
+const CACHE_NAME_INDEX = 'pibrisa-index-v1.0.0'; 
 
 const APP_VERSION = CACHE_NAME_INDEX.replace('pibrisa-index-', '');
 
@@ -33,6 +33,7 @@ const urlsToCacheIndex = [
     './Gestión de Encargadas/Requisiciones de Bodega.html',
     './Gestión de Encargadas/Gestión de Equipos.html',
     './Gestión de Encargadas/Preparación de Soluciones Químicas.html',    
+    './Gestión de Encargadas/Revisión de Bitácoras.html',
     
     'https://raw.githubusercontent.com/jeancarlozelaya/CCG/refs/heads/main/Im%C3%A1genes/Otros/HojadeLiberaci%C3%B3n.jpg', 
     'https://unpkg.com/dexie/dist/dexie.js',
