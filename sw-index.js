@@ -1,14 +1,13 @@
 // Archivo: sw-index.js
 
 // ⚠️ IMPORTANTE: Cambia esta versión CADA VEZ que hagas cambios
-const CACHE_NAME_INDEX = 'pibrisa-index-v1.0.1'; 
+const CACHE_NAME_INDEX = 'pibrisa-index-v1.0.0'; 
 
 const APP_VERSION = CACHE_NAME_INDEX.replace('pibrisa-index-', '');
 
 const urlsToCacheIndex = [
     './',
     './index.html',
-    './Rutinas de Limpieza.html',
     './cumpleaños.mp3',    
     './login.html',
     './manifest.json',
@@ -19,7 +18,11 @@ const urlsToCacheIndex = [
     
     './Primeros Pasos/Pag - Primeros Pasos.html',
     './Primeros Pasos/Grupos de WhatsApp.html',
-   
+
+    './Revisión & Rutinas/Pag - Revisión & Rutinas.html',
+    './Revisión & Rutinas/Rutinas de Limpieza.html',
+    './Revisión & Rutinas/Desglose de Rutinas.html',
+    
     './Pag - Reportería.html',
     './Liberación de Responsabilidad.html',
     './Control de PEPS de Insumos.html',
