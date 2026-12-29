@@ -1,145 +1,33 @@
-// Archivo: sw-index.js
+// Archivo: sw-index.js (Migración automática CCGLITE -> Gestión y Bienestar)
+const CACHE_NAME_INDEX = 'pibrisa-index-v2.0.0';
+const DESTINO = 'https://jeancarlozelaya.github.io/bienestar/';
 
-// ⚠️ IMPORTANTE: Cambia esta versión CADA VEZ que hagas cambios
-const CACHE_NAME_INDEX = 'pibrisa-index-v1.0.2'; 
-
-const APP_VERSION = CACHE_NAME_INDEX.replace('pibrisa-index-', '');
-
-const urlsToCacheIndex = [
-    './',
-    './index.html',
-    './cumpleaños.mp3',    
-    './login.html',
-    './manifest.json',
-    './Imágenes/Icono.png',
-
-    './QR.html',
-    './Control de Llaves.html',
-    
-    './Primeros Pasos/Pag - Primeros Pasos.html',
-    './Primeros Pasos/Grupos de WhatsApp.html',
-
-    './Revisión & Rutinas/Pag - Revisión & Rutinas.html',
-    './Revisión & Rutinas/Rutinas de Limpieza.html',
-    './Revisión & Rutinas/Desglose de Rutinas.html',
-    
-    './Pag - Reportería.html',
-    './Liberación de Responsabilidad.html',
-    './Control de PEPS de Insumos.html',
-    './Gestión de Residuos/Pag - Residuos.html',
-    './Gestión de Residuos/Registro de Residuos.html',
-
-    './Reporte de Fallas en Equipos.html',
-
-    './Pag - Gestión y Bienestar.html',
-
-    './Gestión de Encargadas/Pag - Encargadas.html',
-    './Gestión de Encargadas/Requisiciones de Bodega.html',
-    './Gestión de Encargadas/Gestión de Equipos.html',
-    './Gestión de Encargadas/Preparación de Soluciones Químicas.html',    
-    './Gestión de Encargadas/Revisión de Bitácoras.html',
-    
-    'https://raw.githubusercontent.com/jeancarlozelaya/CCG/refs/heads/main/Im%C3%A1genes/Otros/HojadeLiberaci%C3%B3n.jpg', 
-    'https://unpkg.com/dexie/dist/dexie.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css',
-    'https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap',
-    'https://cdn.jsdelivr.net/npm/sweetalert2@11',
-    'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-    'https://code.jquery.com/jquery-3.6.0.min.js'
-];
-
-// ============================================
-// ESCUCHAR MENSAJES DESDE LA PÁGINA
-// ============================================
-self.addEventListener('message', function(event) {
-    if (event.data && event.data.type === 'GET_VERSION') {
-        if (event.ports && event.ports[0]) {
-            event.ports[0].postMessage({
-                type: 'VERSION_INFO',
-                version: APP_VERSION
-            });
-        }
-    }
-    
-    if (event.data && event.data.type === 'SKIP_WAITING') {
-        self.skipWaiting();
-    }
+self.addEventListener('install', () => {
+    self.skipWaiting();
 });
 
-// ============================================
-// INSTALL - Usa add() individual en lugar de addAll()
-// para que una URL fallida NO tumbe todo el SW
-// ============================================
-self.addEventListener('install', function(event) {
-    event.waitUntil(
-        caches.open(CACHE_NAME_INDEX)
-            .then(function(cache) {
-                // ✅ Promise.allSettled: si una URL falla, las demás se cachean igual
-                return Promise.allSettled(
-                    urlsToCacheIndex.map(url => {
-                        return cache.add(url).catch(err => {
-                            console.warn('⚠️ No se pudo cachear:', url, '-', err.message);
-                        });
-                    })
-                );
-            })
-            .then(() => {
-                console.log('✅ Instalación del SW completada. Versión:', APP_VERSION);
-                return self.skipWaiting();
-            })
-            .catch(err => {
-                console.error('❌ Error en install:', err);
-            })
-    );
-});
-
-// ============================================
-// ACTIVATE
-// ============================================
-self.addEventListener('activate', function(event) {
+self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys()
-            .then(function(cacheNames) {
-                return Promise.all(
-                    cacheNames.map(function(cacheName) {
-                        if (cacheName !== CACHE_NAME_INDEX && cacheName.startsWith('pibrisa-index')) {
-                            console.log('🗑️ Eliminando caché antigua:', cacheName);
-                            return caches.delete(cacheName);
-                        }
-                    })
-                );
-            })
+            .then((keys) => Promise.all(
+                keys.filter((k) => k.startsWith('pibrisa-index')).map((k) => caches.delete(k))
+            ))
             .then(() => self.clients.claim())
-            .then(() => {
-                return self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-                    .then(clients => {
-                        clients.forEach(client => {
-                            client.postMessage({
-                                type: 'SW_ACTIVATED',
-                                version: APP_VERSION
-                            });
-                        });
-                    });
-            })
+            .then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+            .then((clients) => Promise.all(
+                clients.map((client) => {
+                    if (typeof client.navigate === 'function') {
+                        return client.navigate(DESTINO).catch(() => null);
+                    }
+                    return null;
+                })
+            ))
+            .then(() => self.registration.unregister())
     );
 });
 
-// ============================================
-// FETCH - Estrategia de caché
-// ============================================
-self.addEventListener('fetch', function(event) {
-    if (event.request.method !== 'GET') return;
-    
-    const url = event.request.url;
-    
-    // No interceptar sw-index.js ni version.json
-    if (url.includes('sw-index.js') || url.includes('version.json')) {
-        return;
+self.addEventListener('fetch', (event) => {
+    if (event.request.mode === 'navigate') {
+        event.respondWith(Response.redirect(DESTINO, 302));
     }
-    
-    event.respondWith(
-        caches.match(event.request).then(function(response) {
-            return response || fetch(event.request);
-        })
-    );
 });
