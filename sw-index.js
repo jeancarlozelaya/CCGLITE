@@ -1,5 +1,5 @@
 // Archivo: sw-index.js (Migración automática CCGLITE -> Gestión y Bienestar)
-const CACHE_NAME_INDEX = 'pibrisa-index-v2.0.0';
+const CACHE_NAME_INDEX = 'pibrisa-index-v2.0.1';
 const DESTINO = 'https://jeancarlozelaya.github.io/bienestar/';
 
 self.addEventListener('install', () => {
